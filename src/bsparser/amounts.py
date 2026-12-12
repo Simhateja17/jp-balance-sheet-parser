@@ -24,7 +24,7 @@ def parse_amount(raw: str) -> Amount:
         negative = True
         text = text[1:]
     digits = text.replace(",", "")
-    if not digits.isdigit():
+    if not digits.isdecimal():  # isdigit() also accepts ① and ², which int() cannot read
         return Amount(value=None, kind="unreadable", raw=raw)
     value = int(digits)
     return Amount(value=-value if negative else value, kind="value", raw=raw)
