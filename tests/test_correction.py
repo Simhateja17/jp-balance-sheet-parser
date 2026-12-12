@@ -1,3 +1,4 @@
+import unicodedata
 import json
 from pathlib import Path
 
@@ -45,3 +46,19 @@ def test_balance_sheet_blocks_finds_the_right_pages(name, before, after):
     blocks = balance_sheet_blocks(DATA / name)
     assert _pages(blocks, "before") == before
     assert _pages(blocks, "after") == after
+
+
+from bsparser.correction import find_changes
+
+POSITIVE = [n for n, g in GOLD.items() if not n.startswith("_") and g.get("changes")]
+
+
+@pytest.mark.parametrize("name", POSITIVE)
+def test_find_changes_matches_the_answer_key(name):
+    gold = GOLD[name]
+    result = find_changes(DATA / name)
+    got = sorted((c.label_norm, c.before, c.after) for c in result.changes if c.period == gold["period"])
+    want = sorted((unicodedata.normalize("NFKC", l).replace(" ", ""), b, a) for l, b, a in gold["changes"])
+    assert got == want
+    assert result.unit == gold["unit"]
+    assert all(c.period == gold["period"] for c in result.changes)  # the prior-year column did not change in these files

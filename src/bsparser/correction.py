@@ -75,3 +75,63 @@ def balance_sheet_blocks(pdf_path) -> Dict[str, List[Tuple[int, List[Line]]]]:
             if any(l.amounts for l in current[kind]):
                 blocks[kind].append((page, current[kind]))
     return blocks
+
+
+from dataclasses import dataclass, field
+
+from bsparser.page import parse_lines
+
+
+@dataclass
+class Change:
+    label: str
+    label_norm: str
+    path: List[str]
+    period: str
+    before: Optional[int]
+    after: Optional[int]
+    page_before: int
+    page_after: int
+
+
+@dataclass
+class CorrectionResult:
+    status: str
+    unit: Optional[str] = None
+    periods: List[str] = field(default_factory=list)
+    changes: List[Change] = field(default_factory=list)
+    notes: List[str] = field(default_factory=list)
+
+
+def _cells(segments: List[Tuple[int, List[Line]]]):
+    """{(path, label, occurrence, period): (value, page)} over all pages of one side, plus the unit."""
+    cells, unit, periods = {}, None, []
+    seen: Dict[Tuple, int] = {}
+    for page_no, lines in segments:
+        page = parse_lines(lines)
+        unit = unit or page.unit
+        page_periods = page.periods or periods
+        periods = page_periods
+        for row in page.rows:
+            if not row.values:
+                continue
+            key = (tuple(_norm(p) for p in row.path), _norm(row.label))
+            seen[key] = seen.get(key, 0) + 1
+            for period, amount in zip(page_periods, row.values):
+                cells[key + (seen[key], period)] = (amount.value, page_no, row)
+    return cells, unit, periods
+
+
+def find_changes(pdf_path) -> CorrectionResult:
+    blocks = balance_sheet_blocks(pdf_path)
+    before, unit_b, periods = _cells(blocks["before"])
+    after, unit_a, periods_a = _cells(blocks["after"])
+    result = CorrectionResult(status="ok", unit=unit_b or unit_a, periods=periods or periods_a)
+    for key in before.keys() & after.keys():
+        (vb, pb, row), (va, pa, _) = before[key], after[key]
+        if vb != va:
+            result.changes.append(Change(row.label, key[1], list(row.path), key[3], vb, va, pb, pa))
+    for key in sorted(before.keys() ^ after.keys()):
+        side = "before" if key in before else "after"
+        result.notes.append(f"line only in {side}: {key[1]} {key[3]}")
+    return result
