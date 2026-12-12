@@ -19,6 +19,7 @@ def marker_kind(text: str) -> Optional[str]:
 from typing import Dict, List, Tuple
 
 import pdfplumber
+from bsparser.periods import find_unsupported_eras
 
 from bsparser.pdf_lines import Line, extract_lines
 
@@ -49,7 +50,7 @@ def _heading_context(line: Line) -> Optional[str]:
     return None
 
 
-def balance_sheet_runs(pdf_path) -> List[Dict]:
+def balance_sheet_runs(pdf_path, keep_empty: bool = False) -> List[Dict]:
     """Balance sheet tables in reading order: [{'kind': 'before'|'after', 'heading': str, 'segments': [(page, lines)]}].
     A new run starts at every marker and at every balance sheet heading."""
     with pdfplumber.open(pdf_path) as pdf:
@@ -60,7 +61,7 @@ def balance_sheet_runs(pdf_path) -> List[Dict]:
 
     def close():
         nonlocal current
-        if current and any(l.amounts for _, ls in current["segments"] for l in ls):
+        if current and (keep_empty or any(l.amounts for _, ls in current["segments"] for l in ls)):
             runs.append(current)
         current = None
 
@@ -70,6 +71,8 @@ def balance_sheet_runs(pdf_path) -> List[Dict]:
             if kind:
                 close()
                 state, since_marker = kind, 0
+                if keep_empty and context == "bs":
+                    current = {"kind": state, "heading": heading_text, "segments": []}
                 continue
             since_marker += 1
             heading = _heading_context(line)
@@ -191,6 +194,11 @@ def find_changes(pdf_path) -> CorrectionResult:
     result = CorrectionResult(status="changes_found")
     if not pairs:
         has_before, unreadable = _scan(pdf_path)
+        empty = [r for r in balance_sheet_runs(pdf_path, keep_empty=True) if r["kind"] == "before"]
+        if empty and not unreadable:
+            result.status = "balance_sheet_not_read"
+            result.notes.append("balance sheet 訂正前 table has no text (likely an image); check by hand")
+            return result
         if unreadable:
             result.status = "unreadable"
         elif has_before:
@@ -223,6 +231,16 @@ def find_changes(pdf_path) -> CorrectionResult:
         result.notes.append(f"{run['kind']} table on pages {[p for p, _ in run['segments']]} has no partner")
     if not result.changes:
         result.status = "no_balance_sheet_change"
+        for run_b, run_a in pairs:
+            has_rows = any(l.amounts for _, ls in run_b["segments"] for l in ls)
+            if has_rows and not _cells(run_b["segments"])[0]:
+                text = " ".join(l.label for _, ls in run_b["segments"] for l in ls)
+                result.status = "balance_sheet_not_read"
+                if find_unsupported_eras(text):
+                    result.notes.append("column dates are in the 平成 or another pre-Reiwa era, which the parser does not convert")
+                else:
+                    result.notes.append("balance sheet rows found but no column dates; check by hand")
+                break
     return result
 
 
