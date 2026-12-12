@@ -189,3 +189,16 @@ def test_end_to_end_every_company_every_change_flagged(tmp_path, name):
     assert rows, "no changes found"
     wrong = [(r["label"], r["status"]) for r in rows if r["status"] != "superseded" and r["kind"] == "changed"]
     assert wrong == []
+
+
+# Found in the 300-notice random sample: a balance sheet the check cannot read must never be reported as unchanged.
+def test_heisei_dated_balance_sheet_is_not_reported_as_unchanged():
+    result = find_changes(DATA / "3878_heisei_dates.pdf")
+    assert result.status == "balance_sheet_not_read"
+    assert any("平成" in note for note in result.notes)
+
+
+def test_image_only_balance_sheet_is_not_reported_as_unchanged():
+    result = find_changes(DATA / "4206_image_tables.pdf")
+    assert result.status == "balance_sheet_not_read"
+    assert any("no text" in note for note in result.notes)
