@@ -148,3 +148,33 @@ def test_cli_writes_json_and_csv_and_returns_1_when_superseded(tmp_path, capsys)
     assert data["summary"]["superseded"] == 16
     assert (tmp_path / "out" / "correction_check.csv").read_text().count("superseded") == 16
     assert "16 superseded" in capsys.readouterr().out
+
+
+from bsparser.correction import correction_company, company_core
+
+
+@pytest.mark.parametrize("name,core", [
+    ("9823_mamimart.pdf", "マミーマートホールディングス"),
+    ("6753_sharp.pdf", "シャープ"),
+    ("652A_toggle.pdf", "トグルホールディングス"),
+    ("6762_tdk_fulltext.pdf", "TDK"),
+])
+def test_correction_company(name, core):
+    assert correction_company(DATA / name) == core
+
+
+def test_company_core_strips_legal_forms():
+    assert company_core("(株)マミーマートホールディングス (statement page)") == "マミーマートホールディングス"
+    assert company_core("株 式 会 社 コ メ 兵") == "コメ兵"
+
+
+def test_other_company_corrections_are_skipped_not_compared(tmp_path):
+    xlsx = _baseline_like_specter(tmp_path, "9823_mamimart.pdf")
+    wb = openpyxl.load_workbook(xlsx)
+    cov = wb.create_sheet("Coverage")
+    cov.append(["File", "Role", "Status", "Basis", "Entity (found on)"])
+    cov.append(["x.pdf", "Primary", "Transcribed", "Unknown", "(株)マミーマートホールディングス (statement page)"])
+    wb.save(xlsx)
+    report = check_baseline(xlsx, [DATA / "9823_mamimart.pdf", DATA / "6753_sharp.pdf"])
+    assert {f["status"] for f in report["files"] if "sharp" in f["file"]} == {"other_company"}
+    assert report["summary"] == {"superseded": 16}

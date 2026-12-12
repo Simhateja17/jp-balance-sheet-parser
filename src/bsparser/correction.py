@@ -242,6 +242,39 @@ def _fy_key(header) -> Optional[Tuple[int, int]]:
     return None
 
 
+_LEGAL = re.compile(r"株式会社|\(株\)|㈱|\(statementpage\)|\(.*?\)$")
+
+
+def company_core(name: str) -> str:
+    """Company name without legal form, spaces and trailing notes: '(株)マミーマート… (statement page)' -> 'マミーマート…'."""
+    return _LEGAL.sub("", _norm(name)).strip()
+
+
+def correction_company(pdf_path) -> Optional[str]:
+    """Company name printed after 会社名 on page 1 of a correction notice, or None."""
+    with pdfplumber.open(pdf_path) as pdf:
+        text = unicodedata.normalize("NFKC", pdf.pages[0].extract_text() or "")
+    for line in text.splitlines():
+        compact = line.replace(" ", "").replace("\u3000", "")
+        m = re.match(r"^.*?会社名[:：]?(.+)$", compact)
+        if m and "代表" not in m.group(1):
+            core = company_core(m.group(1))
+            return core or None
+    return None
+
+
+def baseline_company(xlsx_path) -> Optional[str]:
+    """Entity of the primary document in Specter's 'Coverage' sheet, or None."""
+    import openpyxl
+    wb = openpyxl.load_workbook(xlsx_path, data_only=True)
+    if "Coverage" not in wb.sheetnames:
+        return None
+    for row in wb["Coverage"].iter_rows(values_only=True):
+        if row and len(row) > 4 and row[1] == "Primary" and row[4]:
+            return company_core(str(row[4])) or None
+    return None
+
+
 def read_specter_baseline(xlsx_path, sheet: str = "Balance sheet"):
     """Rows of Specter's baseline export: [{'label', 'label_norm', 'row', 'values': {(year, month): yen}}]."""
     import openpyxl
@@ -270,10 +303,16 @@ def check_baseline(xlsx_path, correction_pdfs) -> Dict:
     status: superseded (baseline = 訂正前), ok (baseline = 訂正後), differs (label found, neither figure),
     not_in_baseline (no row with that label and period)."""
     baseline = read_specter_baseline(xlsx_path)
+    target = baseline_company(xlsx_path)
     out_rows, files = [], []
     for pdf in correction_pdfs:
+        company = correction_company(pdf)
+        if target and company and company != target:
+            files.append({"file": str(pdf), "status": "other_company", "company": company, "baseline_company": target})
+            continue
         result = find_changes(pdf)
-        files.append({"file": str(pdf), "status": result.status, "unit": result.unit, "changes": len(result.changes)})
+        files.append({"file": str(pdf), "status": result.status, "unit": result.unit, "changes": len(result.changes),
+                      "company": company or "unknown"})
         mult = _UNIT_MULT.get(result.unit or "", None)
         for c in result.changes:
             fy = _fy_key(c.period)
