@@ -60,7 +60,7 @@ def styled_table(rows: List[dict]):
 
     frame = pd.DataFrame(rows)
     return frame.style.apply(
-        lambda row: ["background-color: #fde2e2" if row["why"] else ""] * len(row), axis=1)
+        lambda row: ["background-color: #fde2e2; color: #1f1f1f" if row["why"] else ""] * len(row), axis=1)
 
 
 STATUS_TEXT = {
