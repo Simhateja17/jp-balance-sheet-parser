@@ -202,3 +202,7 @@ Deadline Sun 25 Oct 2026, 11:59 pm IST. One vertical slice at a time (one failin
 - Statuses per cell: superseded, ok, differs, period_not_in_baseline, not_in_baseline. Per file: changes_found, no_balance_sheet_change, no_before_after_table (restated full text with underlines only), unreadable (numbers but no Japanese text), other_company.
 - Never guess: underline-only and unreadable files are reported, not matched.
 - Specter's own workbook is not committed (UR AI material); tests build a stand-in with the same layout from the public filings.
+
+### D-C2. balance_sheet_not_read (found in a 300-notice random sample)
+- A balance sheet the check cannot read is never reported as no_balance_sheet_change. Two causes seen: column dates in 平成 (the parser flags but does not convert pre-Reiwa eras, per its existing rule) and tables printed as images (markers present, no text).
+- Status balance_sheet_not_read, with the reason in notes. These files need a hand check.
