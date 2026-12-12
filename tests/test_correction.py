@@ -135,3 +135,16 @@ def test_check_baseline_flags_every_mamimart_change_as_superseded(tmp_path):
     assert status[("その他", 5654)] == "superseded"              # the current-assets その他, not the other four
     assert sum(1 for s in status.values() if s == "superseded") == 15
     assert report["summary"]["superseded"] == 15
+
+
+from bsparser.correction import main as correction_main
+
+
+def test_cli_writes_json_and_csv_and_returns_1_when_superseded(tmp_path, capsys):
+    xlsx = _baseline_like_specter(tmp_path, "9823_mamimart.pdf")
+    code = correction_main([str(xlsx), str(DATA / "9823_mamimart.pdf"), "--out", str(tmp_path / "out")])
+    assert code == 1  # non-zero so a pipeline can fail on outdated figures
+    data = json.loads((tmp_path / "out" / "correction_check.json").read_text())
+    assert data["summary"]["superseded"] == 16
+    assert (tmp_path / "out" / "correction_check.csv").read_text().count("superseded") == 16
+    assert "16 superseded" in capsys.readouterr().out

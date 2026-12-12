@@ -301,3 +301,37 @@ def check_baseline(xlsx_path, correction_pdfs) -> Dict:
     for r in out_rows:
         summary[r["status"]] = summary.get(r["status"], 0) + 1
     return {"files": files, "rows": out_rows, "summary": summary}
+
+
+def main(argv=None) -> int:
+    """python -m bsparser.correction BASELINE.xlsx CORRECTION.pdf [...] --out DIR
+    Exit code 1 if any baseline cell still holds a 訂正前 figure, else 0."""
+    import argparse, csv, json, sys
+    from pathlib import Path
+    ap = argparse.ArgumentParser(prog="python -m bsparser.correction", description=main.__doc__)
+    ap.add_argument("baseline", help="Specter baseline workbook (.xlsx, sheet 'Balance sheet')")
+    ap.add_argument("corrections", nargs="+", help="correction notice PDFs (訂正)")
+    ap.add_argument("--out", default="outputs/correction_check")
+    args = ap.parse_args(argv)
+    report = check_baseline(args.baseline, args.corrections)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "correction_check.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
+    fields = ["status", "file", "table", "label", "period", "kind", "before", "after", "baseline", "baseline_row",
+              "page_before", "page_after"]
+    with open(out / "correction_check.csv", "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(report["rows"])
+    s = report["summary"]
+    parts = ", ".join(f"{v} {k}" for k, v in sorted(s.items())) or "no changed cells"
+    print(f"{len(args.corrections)} correction file(s): {parts}")
+    for f in report["files"]:
+        if f["status"] != "changes_found":
+            print(f"  {Path(f['file']).name}: {f['status']}")
+    return 1 if s.get("superseded") else 0
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main())
