@@ -224,3 +224,80 @@ def find_changes(pdf_path) -> CorrectionResult:
     if not result.changes:
         result.status = "no_balance_sheet_change"
     return result
+
+
+_UNIT_MULT = {"million_yen": 1_000_000, "thousand_yen": 1_000, "yen": 1}
+_MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+
+
+def _fy_key(header) -> Optional[Tuple[int, int]]:
+    """'FY Sep-2026' -> (2026, 9); '2026-09-30' -> (2026, 9)."""
+    text = str(header or "")
+    m = re.search(r"([A-Za-z]{3})[- ]?(\d{4})", text)
+    if m and m.group(1).lower() in _MONTHS:
+        return int(m.group(2)), _MONTHS[m.group(1).lower()]
+    m = re.search(r"(\d{4})-(\d{2})-\d{2}", text)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    return None
+
+
+def read_specter_baseline(xlsx_path, sheet: str = "Balance sheet"):
+    """Rows of Specter's baseline export: [{'label', 'label_norm', 'row', 'values': {(year, month): yen}}]."""
+    import openpyxl
+    ws = openpyxl.load_workbook(xlsx_path, data_only=True)[sheet]
+    header_row, columns = None, {}
+    for r in range(1, min(ws.max_row, 15) + 1):
+        cells = [ws.cell(r, c).value for c in range(1, ws.max_column + 1)]
+        keys = {c: _fy_key(v) for c, v in enumerate(cells, 1) if _fy_key(v)}
+        if keys and str(cells[0] or "").startswith("Line item"):
+            header_row, columns = r, keys
+            break
+    if header_row is None:
+        raise ValueError(f"no 'Line item' header with fiscal-year columns in sheet {sheet!r}")
+    rows = []
+    for r in range(header_row + 1, ws.max_row + 1):
+        label = ws.cell(r, 1).value
+        if not label:
+            continue
+        values = {fy: ws.cell(r, c).value for c, fy in columns.items() if isinstance(ws.cell(r, c).value, (int, float))}
+        rows.append({"label": str(label), "label_norm": _norm(str(label)), "row": r, "values": values})
+    return rows
+
+
+def check_baseline(xlsx_path, correction_pdfs) -> Dict:
+    """For every changed cell in the corrections: does the baseline still hold the 訂正前 figure?
+    status: superseded (baseline = 訂正前), ok (baseline = 訂正後), differs (label found, neither figure),
+    not_in_baseline (no row with that label and period)."""
+    baseline = read_specter_baseline(xlsx_path)
+    out_rows, files = [], []
+    for pdf in correction_pdfs:
+        result = find_changes(pdf)
+        files.append({"file": str(pdf), "status": result.status, "unit": result.unit, "changes": len(result.changes)})
+        mult = _UNIT_MULT.get(result.unit or "", None)
+        for c in result.changes:
+            fy = _fy_key(c.period)
+            row_info = {"file": str(pdf), "table": c.table, "label": c.label, "period": c.period, "kind": c.kind,
+                        "before": c.before, "after": c.after, "page_before": c.page_before, "page_after": c.page_after}
+            if mult is None:
+                out_rows.append(dict(row_info, status="unit_unknown", baseline=None, baseline_row=None))
+                continue
+            want_b = None if c.before is None else c.before * mult
+            want_a = None if c.after is None else c.after * mult
+            candidates = [r for r in baseline if r["label_norm"] == c.label_norm and fy in r["values"]]
+            status, hit = "not_in_baseline", None
+            for r in candidates:  # value decides which of several rows with the same label is meant
+                if r["values"][fy] == want_b:
+                    status, hit = "superseded", r
+                    break
+                if r["values"][fy] == want_a:
+                    status, hit = "ok", r
+            if status == "not_in_baseline" and candidates:
+                status, hit = "differs", candidates[0]
+            out_rows.append(dict(row_info, status=status,
+                                 baseline=None if hit is None else hit["values"][fy],
+                                 baseline_row=None if hit is None else hit["row"]))
+    summary = {}
+    for r in out_rows:
+        summary[r["status"]] = summary.get(r["status"], 0) + 1
+    return {"files": files, "rows": out_rows, "summary": summary}

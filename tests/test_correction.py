@@ -89,3 +89,49 @@ def test_status_for_files_without_a_usable_table(name):
 @pytest.mark.parametrize("name", POSITIVE + CROSS_CHECKED)
 def test_status_ok_when_changes_found(name):
     assert find_changes(DATA / name).status == "changes_found"
+
+
+import openpyxl
+
+from bsparser.correction import check_baseline, balance_sheet_runs, _cells
+
+MULT = {"million_yen": 1_000_000, "thousand_yen": 1_000}
+
+
+def _baseline_like_specter(tmp_path, pdf_name, fix=()):
+    """A workbook laid out like Specter's 'Balance sheet' export (yen, two FY columns), filled with the 訂正前
+    figures, i.e. what a baseline that ignored the correction shows. Labels in `fix` get the 訂正後 figure."""
+    pdf = DATA / pdf_name
+    runs = balance_sheet_runs(pdf)
+    before, unit, periods = _cells([s for r in runs if r["kind"] == "before" for s in r["segments"]][:2])
+    after, _, _ = _cells([s for r in runs if r["kind"] == "after" for s in r["segments"]][:2])
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Balance sheet"
+    ws.append(["Balance sheet (as in the source)"]); ws.append(["Amounts in JPY."]); ws.append([])
+    ws.append(["Line item (as printed)", "Row type", "FY Sep-2025", "FY Sep-2026", "Notes"])
+    labels = []
+    for (label, n, period) in before:
+        if (label, n) not in labels:
+            labels.append((label, n))
+    for label, n in labels:
+        values = []
+        for period in periods:
+            source = after if label in fix else before
+            v = source.get((label, n, period), (None,))[0]
+            values.append(None if v is None else v * MULT[unit])
+        ws.append([label, "Line"] + values + [None])
+    path = tmp_path / "baseline.xlsx"
+    wb.save(path)
+    return path
+
+
+def test_check_baseline_flags_every_mamimart_change_as_superseded(tmp_path):
+    xlsx = _baseline_like_specter(tmp_path, "9823_mamimart.pdf", fix={"資産合計"})
+    report = check_baseline(xlsx, [DATA / "9823_mamimart.pdf"])
+    status = {(r["label"], r["before"]): r["status"] for r in report["rows"]}
+    assert status[("資産合計", 103785)] == "ok"                 # already corrected in this baseline
+    assert status[("負債純資産合計", 103785)] == "superseded"
+    assert status[("その他", 5654)] == "superseded"              # the current-assets その他, not the other four
+    assert sum(1 for s in status.values() if s == "superseded") == 15
+    assert report["summary"]["superseded"] == 15
