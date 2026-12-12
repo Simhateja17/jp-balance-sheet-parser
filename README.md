@@ -92,6 +92,18 @@ PYTHONPATH=src .venv/bin/python -m bsparser.accuracy data/balance_sheet_after_co
 
 Output per PDF: `<name>.json` (source of truth: status, unit, periods, rounding and its source, issues, checks, rows, records) and `<name>.records.csv` (view of the records). With `--statement`: `<name>.statement.json` (pages, cross-page checks, status) and `<name>.statement.records.csv`.
 
+## Correction check (訂正)
+
+Checks whether a baseline still holds figures that a later correction notice replaced (Specter issue #6).
+
+```
+PYTHONPATH=src python -m bsparser.correction baseline.xlsx correction1.pdf [correction2.pdf ...] --out outputs/correction_check
+```
+
+Writes `correction_check.json` and `correction_check.csv` (one row per changed cell: status, label, period, 訂正前, 訂正後, baseline value and row, pages) and prints a summary. Exit code 1 if any cell is `superseded`.
+
+Tested on 15 real TDnet / JPX correction notices in `data/corrections/` (10 with before/after tables, 3 restated full text, 1 with only non-balance-sheet changes, 1 unreadable). Answer keys: `tests/data/correction_gold.json`. Decisions: D-C1 in docs/decisions.md.
+
 ## Where things are
 
 - `docs/report.md`: what "correct" means, results, baseline comparison, limits, scanned-page design. Start here.

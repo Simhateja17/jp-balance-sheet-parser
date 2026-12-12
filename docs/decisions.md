@@ -190,3 +190,15 @@ Deadline Sun 25 Oct 2026, 11:59 pm IST. One vertical slice at a time (one failin
 - The section is already in `path`, so `parent` is never used for section membership.
 - Which rows sum into which subtotal is not stored in `parent`. The identity checks own that.
 - `id`: see D3.
+
+## D-C1. Correction check (訂正), agreed 12 Dec 2026 with Arun (UR AI)
+- Purpose: an independent cross-check for Specter issue #6. A baseline that ignored a correction notice still shows 訂正前 figures. Standalone on this parser; Specter may plug it in later.
+- Input: Specter's baseline export (.xlsx, sheet "Balance sheet", yen, "FY Mon-YYYY" columns) plus correction PDFs.
+- Finding tables: a marker is a whole line with a bracketed 訂正前 / 訂正後 (【】（）()〔〕[]<>《》). Only blocks under a heading that ends in 貸借対照表 count. A marker up to 3 lines above the heading still applies (Mami-mart prints it first).
+- Pairing: each before block is paired with the next after block in document order, so a notice with consolidated and non-consolidated balance sheets gives two tables (DTS).
+- Matching rows between before and after: label + order of appearance (1st その他, 2nd その他), not the section path. The parser can give the same row a different path on the two pages when the indent differs by a point (Mami-mart p6 vs p8).
+- A line printed on one side only is a change: added or removed (DTS 有価証券).
+- Matching against the baseline: same label and fiscal year-end, and the value decides which row with that label is meant (Specter has five その他 rows). Units: 百万円 x 1,000,000, 千円 x 1,000.
+- Statuses per cell: superseded, ok, differs, period_not_in_baseline, not_in_baseline. Per file: changes_found, no_balance_sheet_change, no_before_after_table (restated full text with underlines only), unreadable (numbers but no Japanese text), other_company.
+- Never guess: underline-only and unreadable files are reported, not matched.
+- Specter's own workbook is not committed (UR AI material); tests build a stand-in with the same layout from the public filings.
