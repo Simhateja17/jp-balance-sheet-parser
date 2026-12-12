@@ -301,7 +301,8 @@ def read_specter_baseline(xlsx_path, sheet: str = "Balance sheet"):
 def check_baseline(xlsx_path, correction_pdfs) -> Dict:
     """For every changed cell in the corrections: does the baseline still hold the 訂正前 figure?
     status: superseded (baseline = 訂正前), ok (baseline = 訂正後), differs (label found, neither figure),
-    not_in_baseline (no row with that label and period)."""
+    period_not_in_baseline (label found, but the baseline has no column for that period),
+    not_in_baseline (no row with that label)."""
     baseline = read_specter_baseline(xlsx_path)
     target = baseline_company(xlsx_path)
     out_rows, files = [], []
@@ -331,8 +332,15 @@ def check_baseline(xlsx_path, correction_pdfs) -> Dict:
                     break
                 if r["values"][fy] == want_a:
                     status, hit = "ok", r
+            if status == "not_in_baseline" and want_b is None:
+                # 訂正前 printed nil (－): a baseline that ignored the correction leaves the cell empty.
+                empty = [r for r in baseline if r["label_norm"] == c.label_norm and fy not in r["values"]]
+                if empty:
+                    status, hit = "superseded", None
             if status == "not_in_baseline" and candidates:
                 status, hit = "differs", candidates[0]
+            elif status == "not_in_baseline" and any(r["label_norm"] == c.label_norm for r in baseline):
+                status = "period_not_in_baseline"
             out_rows.append(dict(row_info, status=status,
                                  baseline=None if hit is None else hit["values"][fy],
                                  baseline_row=None if hit is None else hit["row"]))

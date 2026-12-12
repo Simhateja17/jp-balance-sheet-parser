@@ -109,7 +109,8 @@ def _baseline_like_specter(tmp_path, pdf_name, fix=()):
     ws = wb.active
     ws.title = "Balance sheet"
     ws.append(["Balance sheet (as in the source)"]); ws.append(["Amounts in JPY."]); ws.append([])
-    ws.append(["Line item (as printed)", "Row type", "FY Sep-2025", "FY Sep-2026", "Notes"])
+    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    ws.append(["Line item (as printed)", "Row type"] + [f"FY {months[int(p[5:7]) - 1]}-{p[:4]}" for p in periods] + ["Notes"])
     labels = []
     for (label, n, period) in before:
         if (label, n) not in labels:
@@ -178,3 +179,13 @@ def test_other_company_corrections_are_skipped_not_compared(tmp_path):
     report = check_baseline(xlsx, [DATA / "9823_mamimart.pdf", DATA / "6753_sharp.pdf"])
     assert {f["status"] for f in report["files"] if "sharp" in f["file"]} == {"other_company"}
     assert report["summary"] == {"superseded": 16}
+
+
+@pytest.mark.parametrize("name", POSITIVE + CROSS_CHECKED)
+def test_end_to_end_every_company_every_change_flagged(tmp_path, name):
+    xlsx = _baseline_like_specter(tmp_path, name)
+    report = check_baseline(xlsx, [DATA / name])
+    rows = [r for r in report["rows"] if r["table"] == 1]          # the stand-in baseline holds table 1
+    assert rows, "no changes found"
+    wrong = [(r["label"], r["status"]) for r in rows if r["status"] != "superseded" and r["kind"] == "changed"]
+    assert wrong == []
