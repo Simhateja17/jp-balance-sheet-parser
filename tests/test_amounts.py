@@ -1,3 +1,4 @@
+import pytest
 from bsparser.amounts import parse_amount
 
 
@@ -60,3 +61,13 @@ def test_the_long_bar_en_dash_and_minus_sign_alone_are_nil_and_keep_their_raw_te
     assert same_printed_text("―", "－") and same_printed_text("–", "-") and same_printed_text("−", "—")
     assert parse_amount("−").value is None and parse_amount("-1,234").value == -1234  # before digits: unchanged
     assert parse_amount("−1,234").kind == "unreadable"  # a minus sign before digits is not newly accepted
+
+
+# Found in the full 7,535-notice run: circled note numbers (①②③) crashed the parser.
+@pytest.mark.parametrize("raw", ["①", "③", "²", "△①"])
+def test_circled_and_superscript_numbers_are_unreadable_not_a_crash(raw):
+    assert parse_amount(raw).kind == "unreadable"
+
+
+def test_full_width_digits_still_read_as_values():
+    assert parse_amount("１２３").value == 123
