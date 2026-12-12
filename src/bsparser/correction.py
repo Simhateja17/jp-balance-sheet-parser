@@ -49,32 +49,58 @@ def _heading_context(line: Line) -> Optional[str]:
     return None
 
 
-def balance_sheet_blocks(pdf_path) -> Dict[str, List[Tuple[int, List[Line]]]]:
-    """Lines of the 訂正前 and 訂正後 balance sheet tables, grouped by page: {'before': [(page, lines)], 'after': [...]}."""
+def balance_sheet_runs(pdf_path) -> List[Dict]:
+    """Balance sheet tables in reading order: [{'kind': 'before'|'after', 'heading': str, 'segments': [(page, lines)]}].
+    A new run starts at every marker and at every balance sheet heading."""
     with pdfplumber.open(pdf_path) as pdf:
         pages = len(pdf.pages)
-    blocks: Dict[str, List[Tuple[int, List[Line]]]] = {"before": [], "after": []}
-    context, state, since_marker = None, None, 99
+    runs: List[Dict] = []
+    context, state, since_marker, heading_text = None, None, 99, ""
+    current = None
+
+    def close():
+        nonlocal current
+        if current and any(l.amounts for _, ls in current["segments"] for l in ls):
+            runs.append(current)
+        current = None
+
     for page in range(1, pages + 1):
-        current: Dict[str, List[Line]] = {"before": [], "after": []}
         for line in extract_lines(pdf_path, page):
             kind = marker_kind(line.label)
             if kind:
+                close()
                 state, since_marker = kind, 0
                 continue
             since_marker += 1
             heading = _heading_context(line)
             if heading:
+                close()
                 context = heading
+                if heading == "bs":
+                    heading_text = _norm(line.label)
                 if since_marker > MARKER_CARRY:
                     state = None  # a new section without its own marker yet
                 continue
-            if context == "bs" and state:
-                current[state].append(line)
-        for kind in ("before", "after"):
-            if any(l.amounts for l in current[kind]):
-                blocks[kind].append((page, current[kind]))
+            if context != "bs" or not state:
+                continue
+            if current is None:
+                current = {"kind": state, "heading": heading_text, "segments": []}
+            if not current["segments"] or current["segments"][-1][0] != page:
+                current["segments"].append((page, []))
+            current["segments"][-1][1].append(line)
+    close()
+    return runs
+
+
+def balance_sheet_blocks(pdf_path) -> Dict[str, List[Tuple[int, List[Line]]]]:
+    """All 訂正前 and 訂正後 balance sheet lines grouped by page."""
+    blocks: Dict[str, List[Tuple[int, List[Line]]]] = {"before": [], "after": []}
+    for run in balance_sheet_runs(pdf_path):
+        for page, lines in run["segments"]:
+            if any(l.amounts for l in lines):
+                blocks[run["kind"]].append((page, lines))
     return blocks
+
 
 
 from dataclasses import dataclass, field
@@ -92,6 +118,8 @@ class Change:
     after: Optional[int]
     page_before: int
     page_after: int
+    table: int = 1
+    kind: str = "changed"  # changed | added | removed
 
 
 @dataclass
@@ -115,23 +143,84 @@ def _cells(segments: List[Tuple[int, List[Line]]]):
         for row in page.rows:
             if not row.values:
                 continue
-            key = (tuple(_norm(p) for p in row.path), _norm(row.label))
-            seen[key] = seen.get(key, 0) + 1
+            # Key on label + order of appearance, not on the section path: the same row can get a
+            # slightly different path on the 訂正前 and 訂正後 pages when the indent differs by a point.
+            label = _norm(row.label)
+            seen[label] = seen.get(label, 0) + 1
             for period, amount in zip(page_periods, row.values):
-                cells[key + (seen[key], period)] = (amount.value, page_no, row)
+                cells[(label, seen[label], period)] = (amount.value, page_no, row)
     return cells, unit, periods
 
 
+def _pairs(runs: List[Dict]):
+    """Pair each 訂正前 run with the next 訂正後 run (order in the document), in either order of printing."""
+    pending, pairs = {"before": [], "after": []}, []
+    for run in runs:
+        other = "after" if run["kind"] == "before" else "before"
+        if pending[other]:
+            first = pending[other].pop(0)
+            pairs.append((first, run) if first["kind"] == "before" else (run, first))
+        else:
+            pending[run["kind"]].append(run)
+    return pairs, pending["before"] + pending["after"]
+
+
+_CJK = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
+
+
+def _scan(pdf_path):
+    """(has 訂正前 marker anywhere, has unreadable table pages): pages full of numbers but almost no Japanese text
+    mean the font has no text mapping, so labels cannot be read (never match numbers without labels)."""
+    has_before, unreadable = False, False
+    with pdfplumber.open(pdf_path) as pdf:
+        pages = len(pdf.pages)
+    for page in range(1, pages + 1):
+        lines = extract_lines(pdf_path, page)
+        if any(marker_kind(l.label) == "before" for l in lines):
+            has_before = True
+        numeric = [l for l in lines if l.amounts]
+        text = "".join(l.label for l in lines)
+        if len(numeric) >= 10 and len(_CJK.findall(text)) < 20:
+            unreadable = True
+    return has_before, unreadable
+
+
 def find_changes(pdf_path) -> CorrectionResult:
-    blocks = balance_sheet_blocks(pdf_path)
-    before, unit_b, periods = _cells(blocks["before"])
-    after, unit_a, periods_a = _cells(blocks["after"])
-    result = CorrectionResult(status="ok", unit=unit_b or unit_a, periods=periods or periods_a)
-    for key in before.keys() & after.keys():
-        (vb, pb, row), (va, pa, _) = before[key], after[key]
-        if vb != va:
-            result.changes.append(Change(row.label, key[1], list(row.path), key[3], vb, va, pb, pa))
-    for key in sorted(before.keys() ^ after.keys()):
-        side = "before" if key in before else "after"
-        result.notes.append(f"line only in {side}: {key[1]} {key[3]}")
+    runs = balance_sheet_runs(pdf_path)
+    pairs, unpaired = _pairs(runs)
+    result = CorrectionResult(status="changes_found")
+    if not pairs:
+        has_before, unreadable = _scan(pdf_path)
+        if unreadable:
+            result.status = "unreadable"
+        elif has_before:
+            result.status = "no_balance_sheet_change"
+        else:
+            result.status = "no_before_after_table"
+        for run in unpaired:
+            result.notes.append(f"{run['kind']} table on pages {[p for p, _ in run['segments']]} has no partner")
+        return result
+    for index, (run_b, run_a) in enumerate(pairs, 1):
+        before, unit_b, periods = _cells(run_b["segments"])
+        after, unit_a, periods_a = _cells(run_a["segments"])
+        result.unit = result.unit or unit_b or unit_a
+        result.periods = result.periods or periods or periods_a
+        for key in before.keys() & after.keys():
+            (vb, pb, row), (va, pa, _) = before[key], after[key]
+            if vb != va:
+                result.changes.append(Change(row.label, key[0], list(row.path), key[2], vb, va, pb, pa, index))
+        for key in sorted(before.keys() ^ after.keys()):
+            # A line printed on one side only is a real change: added (訂正後 only) or removed (訂正前 only).
+            if key in after:
+                va, pa, row = after[key]
+                if va is not None:
+                    result.changes.append(Change(row.label, key[0], list(row.path), key[2], None, va, 0, pa, index, "added"))
+            else:
+                vb, pb, row = before[key]
+                if vb is not None:
+                    result.changes.append(Change(row.label, key[0], list(row.path), key[2], vb, None, pb, 0, index, "removed"))
+    for run in unpaired:
+        result.notes.append(f"{run['kind']} table on pages {[p for p, _ in run['segments']]} has no partner")
+    if not result.changes:
+        result.status = "no_balance_sheet_change"
     return result

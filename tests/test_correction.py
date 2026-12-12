@@ -62,3 +62,30 @@ def test_find_changes_matches_the_answer_key(name):
     assert got == want
     assert result.unit == gold["unit"]
     assert all(c.period == gold["period"] for c in result.changes)  # the prior-year column did not change in these files
+
+
+CROSS_CHECKED = [n for n, g in GOLD.items() if not n.startswith("_") and "changes_full" in g]
+
+
+@pytest.mark.parametrize("name", CROSS_CHECKED)
+def test_find_changes_matches_cross_checked_key(name):
+    gold = GOLD[name]
+    result = find_changes(DATA / name)
+    got = sorted([c.table, c.label, c.period, c.before, c.after, c.kind] for c in result.changes)
+    assert got == sorted(gold["changes_full"])
+    assert result.unit == gold["unit"]
+
+
+STATUS = {n: g["status"] for n, g in GOLD.items() if not n.startswith("_") and "status" in g}
+
+
+@pytest.mark.parametrize("name", sorted(STATUS))
+def test_status_for_files_without_a_usable_table(name):
+    result = find_changes(DATA / name)
+    assert result.status == STATUS[name]
+    assert result.changes == []
+
+
+@pytest.mark.parametrize("name", POSITIVE + CROSS_CHECKED)
+def test_status_ok_when_changes_found(name):
+    assert find_changes(DATA / name).status == "changes_found"
