@@ -333,3 +333,12 @@ def test_rows_of_a_failed_check_carry_a_why_in_the_table_the_user_sees():
     headers = table[table["role"] == "header"]
     assert (headers["why"] == "").all()  # section headers never belong to a check
     assert "off by 5 (allowed 4)" in marked.iloc[0]["why"]
+
+
+def test_red_rows_use_dark_text_so_they_stay_readable_in_dark_mode():
+    from app import styled_table, table_rows, failed_rows
+
+    bad = failing_output("605")
+    html = styled_table(table_rows(bad, failed_rows(bad))).to_html()
+    css = html[:html.index("</style>")]
+    assert "color: #1f1f1f" in css
